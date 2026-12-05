@@ -91,7 +91,7 @@ function resolverPosicion({ aj, delta, fuente }) {
   };
 }
 
-function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, escalaRebote, baseTabla }) {
+function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, escalaRebote, baseTabla, sinBaseFabrica = false }) {
   const aj = normalizarAjustador(ajCrudo);
   const tipoRegla = aj.tipo === 'REBOTE_UNICO' ? 'LSR' : aj.tipo;
   const etiquetaExtremo = extremo === 'adelante' ? 'adelante' : 'atrás';
@@ -116,8 +116,11 @@ function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, esc
   const total = aj.clicks_totales;
   // Prioridad de la base: tabla del componente (por presión, peso o resorte),
   // después base_desde_cerrado y, si falta todo, la mitad del rango.
-  const baseProvisoria = !baseTabla && !Number.isInteger(aj.base_desde_cerrado);
-  const baseCruda = baseTabla ? Math.round(baseTabla.valor) : baseProvisoria ? Math.round(total / 2) : aj.base_desde_cerrado;
+  // Sin clicks base de fábrica (Öhlins): el punto de partida es la mitad exacta
+  // del rango, aunque no sea entera (HSC de 3 → 1,5); el modelo decide el click.
+  const neutro = sinBaseFabrica && !baseTabla;
+  const baseProvisoria = !neutro && !baseTabla && !Number.isInteger(aj.base_desde_cerrado);
+  const baseCruda = neutro ? total / 2 : baseTabla ? Math.round(baseTabla.valor) : baseProvisoria ? Math.round(total / 2) : aj.base_desde_cerrado;
   const clickBase = clamp(baseCruda, 0, total);
   const baseAcotada = baseCruda !== clickBase;
   const efectoProvisorio = aj.efecto_por_click == null;
@@ -134,16 +137,19 @@ function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, esc
   const esRebote = !!ES_REBOTE[aj.tipo];
   // Con base de tabla, el peso y el resorte ya vienen incluidos: no se reescala.
   const escala = esRebote && !baseTabla ? escalaRebote : 1;
-  const objetivo = D[clickBase] * escala - deltaRef * efRef + bias;
+  const iB = Math.min(Math.floor(clickBase), total - 1);
+  const dBase = D[iB] + (D[iB + 1] - D[iB]) * (clickBase - iB); // interpola si la base no es entera
+  const objetivo = dBase * escala - deltaRef * efRef + bias;
   const click = clickParaAmortiguacion(D, objetivo);
   const medioPaso = Math.abs(D[0] - D[1]) / 2;
   const enLimite = objetivo > D[0] + medioPaso || objetivo < D[total] - medioPaso;
 
   const detalle = [];
-  const origenBase = baseTabla ? baseTabla.texto : baseProvisoria ? 'provisoria: mitad del rango, falta base_desde_cerrado' : aj.verificado === true ? '' : 'provisoria';
+  const origenBase = neutro ? 'mitad del rango' : baseTabla ? baseTabla.texto : baseProvisoria ? 'provisoria: mitad del rango, falta base_desde_cerrado' : aj.verificado === true ? '' : 'provisoria';
   const notaAcotada = baseAcotada ? `${baseCruda} acotado al máximo de ${total}` : '';
   const parentesis = [origenBase, notaAcotada].filter(Boolean).join('; ');
-  detalle.push(`Base: ${clickBase} desde cerrado${parentesis ? ` (${parentesis})` : ''}.`);
+  const palabraBase = neutro ? 'Punto neutro' : 'Base';
+  detalle.push(`${palabraBase}: ${num(clickBase)} desde cerrado${parentesis ? ` (${parentesis})` : ''}.`);
   detalle.push(`Efecto por click: ${num(Math.abs(D[0] - D[1]) * 100, 1)} % del rango${efectoProvisorio ? ' (provisorio: lineal)' : ''}${mult !== 1 ? `, calibrado ×${num(mult, 2)}` : ''}.`);
   if (esRebote && Math.abs(escala - 1) > 0.005) {
     detalle.push(`Rebote escalado ×${num(escala, 2)} por frecuencia natural y masa (${escala > 1 ? 'más' : 'menos'} amortiguación que la base).`);
@@ -158,12 +164,12 @@ function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, esc
   if (esRebote && Math.abs(escala - 1) > 0.005) partes.push(`peso/resorte ×${num(escala, 2)}`);
   for (const c of propias) partes.push(c.porque ? `${c.fuente} (${c.porque})` : c.fuente);
   if (bias) partes.push('bitácora');
-  const baseTxt = `Base ${clickBase}${parentesis ? ` (${parentesis})` : ''}`;
+  const baseTxt = `${palabraBase} ${num(clickBase)}${parentesis ? ` (${parentesis})` : ''}`;
   let porque;
   if (click === clickBase) {
     porque = partes.length ? `${baseTxt}: ${partes.join(' · ')} se compensan o no alcanzan un click` : `${baseTxt}: sin cambios con estos modifiers`;
   } else {
-    porque = `${baseTxt} → ${click}: ${partes.join(' · ') || 'ajuste del modelo'}`;
+    porque = `${baseTxt} → ${click}: ${partes.join(' · ') || (neutro ? 'redondeo al click entero (en empate, el más firme)' : 'ajuste del modelo')}`;
   }
   if (ignoradas.length) porque += ' · HSR ignorado (rebote único)';
   if (enLimite) porque += ' · al límite del rango';
@@ -176,6 +182,7 @@ function resolverAjustador({ aj: ajCrudo, extremo, contribs, rules, calComp, esc
     click,
     base_click: clickBase,
     base_provisoria: baseProvisoria,
+    punto_neutro: neutro,
     base_de_tabla: !!baseTabla,
     base_acotada: baseAcotada,
     efecto_provisorio: efectoProvisorio,
@@ -299,6 +306,38 @@ function compararChip(bike, chip, actuales, recomendado, offset, a2c) {
   return { actual, recomendado, cambia: true, texto: `${actual} → ${recomendado}: ${partes.join(' · ')}` };
 }
 
+// Presión de una horquilla con tabla de bandas por peso y dos cámaras (sticker
+// Öhlins): el punto medio de cada banda vale en el peso central de la banda y se
+// interpola entre bandas; el feel mueve el valor hacia el borde alto (Firm) o
+// bajo (Soft) de la banda del peso, sin salir de ella.
+export function presionBandas(pb, pesoKg, feel = 0, feelMax = 4) {
+  const filas = [...(pb.bandas?.filas ?? [])].sort((a, b) => a[0] - b[0]);
+  const camaras = pb.camaras ?? [{ id: 'main', nombre: 'Main' }, { id: 'ramp', nombre: 'Ramp Up' }];
+  const minKg = filas[0][0];
+  const maxKg = filas[filas.length - 1][1];
+  const peso = clamp(pesoKg, minKg, maxKg);
+  const fueraDeRango = pesoKg < minKg || pesoKg > maxKg;
+  // Banda del peso; en un límite exacto, la más pesada (como las demás tablas).
+  const banda = filas.findLast((f) => peso >= f[0]) ?? filas[0];
+  const centros = filas.map((f) => (f[0] + f[1]) / 2);
+  const t = clamp(feel / feelMax, -1, 1);
+  return {
+    peso_usado_kg: peso, fuera_de_rango: fueraDeRango, rango_kg: [minKg, maxKg], banda_kg: [banda[0], banda[1]],
+    camaras: camaras.map((cam, k) => {
+      const medios = filas.map((f) => (f[2 + k][0] + f[2 + k][1]) / 2);
+      // Interpolación lineal entre centros; en los extremos se prolonga el tramo vecino.
+      let i = centros.findIndex((c) => c > peso) - 1;
+      if (i < 0) i = peso < centros[0] ? 0 : centros.length - 2;
+      i = clamp(i, 0, centros.length - 2);
+      const base = medios[i] + ((medios[i + 1] - medios[i]) * (peso - centros[i])) / (centros[i + 1] - centros[i]);
+      const [lo, hi] = banda[2 + k];
+      const centro = clamp(base, lo, hi);
+      const valor = t >= 0 ? centro + t * (hi - centro) : centro + t * (centro - lo);
+      return { id: cam.id, nombre: cam.nombre, base_psi: base, centro_psi: centro, psi_exacta: clamp(valor, lo, hi), banda_psi: [lo, hi] };
+    }),
+  };
+}
+
 function sagAPct(medida, totalMm) {
   if (!medida || medida.valor == null || medida.valor === '' || !Number.isFinite(+medida.valor) || +medida.valor <= 0) return null;
   const pct = medida.unidad === 'mm' ? (+medida.valor / totalMm) * 100 : +medida.valor;
@@ -344,11 +383,13 @@ export function camposSinVerificar(comp) {
   const lista = [];
   for (const aj of comp.ajustadores ?? []) if (aj.verificado !== true) lista.push(NOMBRE_TIPO[aj.tipo] ?? aj.id);
   if ((comp.ajustadores ?? []).some((aj) => aj.tipo !== 'ABO' && aj.efecto_por_click == null)) lista.push('efecto por click');
-  if (comp.sag_objetivo && comp.sag_objetivo.verificado !== true) lista.push('sag objetivo');
+  if (comp.sag_objetivo && comp.sag_objetivo.verificado !== true && !comp.sag_por_feel) lista.push('sag objetivo');
   if (comp.presion_base && comp.presion_base.verificado !== true) lista.push('presión base');
   if (comp.presion_base?.psi_por_punto_sag != null && comp.presion_base.psi_por_punto_sag_verificado !== true) lista.push('psi por punto de sag');
   if (comp.spacers && comp.spacers.verificado !== true) lista.push(comp.spacers.nombre ?? 'spacers');
   if ('offset_verificado' in comp && comp.offset_verificado !== true) lista.push('offset');
+  if ('a2c_verificado' in comp && comp.a2c_verificado !== true) lista.push('A2C');
+  if (comp.sag_por_feel && comp.sag_por_feel.verificado !== true) lista.push('sag según feel');
   return lista;
 }
 
@@ -522,10 +563,13 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
   const sagAtrasPct = veredicto === 'cambiar' ? sagIdealCatalogo.pct_shock : sagFinal.pct_shock;
   // Cambio mínimo: el sag ideal de la horquilla, movido solo lo necesario para
   // que la trasera quede con bal.min…bal.max puntos más.
-  const sagObjetivoH = clamp(
-    clamp(sagObjH.ideal, sagAtrasPct - bal.max, sagAtrasPct - bal.min),
-    sagObjH.min, sagObjH.max,
-  );
+  // Con sag_por_feel (Öhlins) el sag objetivo lo fija el feel, no el balance:
+  // Firm 20 %, neutro 25 %, Soft 30 %, interpolando por los 9 pasos.
+  const spf = horquilla.sag_por_feel;
+  const fMax = rules.suspension_feel.max;
+  const sagObjetivoH = spf
+    ? (feel >= 0 ? spf.neutro + (spf.firm - spf.neutro) * (feel / fMax) : spf.neutro + (spf.soft - spf.neutro) * (feel / rules.suspension_feel.min))
+    : clamp(clamp(sagObjH.ideal, sagAtrasPct - bal.max, sagAtrasPct - bal.min), sagObjH.min, sagObjH.max);
   const sagAdelanteActual = sagMedidoH ?? sagObjetivoH; // sin medición se asume el objetivo
   const difActual = sagAtrasPct - sagAdelanteActual;
   const difCorregida = sagAtrasPct - sagObjetivoH;
@@ -546,7 +590,9 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
     balance.porque = `Diferencia de sag ${num(difActual)} puntos (meta ${num(bal.min)}-${num(bal.max)}): `
       + (sagMedidoH != null
         ? `primero se corrige con presión${veredicto === 'cambiar' ? ' y resorte' : ''} (horquilla hacia ${num(sagObjetivoH)} % de sag)`
-        : `la horquilla ya apunta al borde de su rango (${num(sagObjetivoH)} %)${veredicto === 'cambiar' ? ' y el resorte nuevo lo corrige' : ''}`);
+        : spf
+          ? `la horquilla apunta a ${num(sagObjetivoH)} % de sag por el feel elegido${veredicto === 'cambiar' ? ' y el resorte nuevo corrige la trasera' : ''}`
+          : `la horquilla ya apunta al borde de su rango (${num(sagObjetivoH)} %)${veredicto === 'cambiar' ? ' y el resorte nuevo lo corrige' : ''}`);
     if (difCorregida > bal.max + 0.01 && veredicto !== 'cambiar') {
       const r = rules.balance.trasera_baja;
       contribs.push({ extremo: r.extremo, tipo: r.tipo, delta: r.delta_clicks, fuente: 'Balance', porque: 'trasera baja' });
@@ -568,7 +614,50 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
   const pProvisoria = horquilla.presion_base?.verificado !== true;
   let presion = null;
   let psiTabla = null; // presión de tabla/fórmula sin modifiers (referencia del rebote)
-  if (esAire) {
+  const pbH = horquilla.presion_base ?? {};
+  if (esAire && pbH.tipo === 'bandas_dos_camaras') {
+    const pb = pbH;
+    const r0 = presionBandas(pb, peso, feel, fMax);
+    const partes = [];
+    const detalleP = [];
+    const redondear05 = (v) => Math.round(v * 2) / 2;
+    if (r0.fuera_de_rango) {
+      avisos.push(`El sticker de ${horquilla.nombre} cubre ${r0.rango_kg[0]}-${r0.rango_kg[1]} kg: con ${num(peso)} kg se usa ${num(r0.peso_usado_kg)} kg.`);
+      partes.push(`peso acotado a ${num(r0.peso_usado_kg)} kg`);
+    }
+    detalleP.push(`Sticker (${pb.fuente ?? 'fabricante'}): banda ${r0.banda_kg[0]}-${r0.banda_kg[1]} kg. Punto medio de cada banda en su peso central, interpolado para ${num(r0.peso_usado_kg)} kg.`);
+    const camaras = r0.camaras.map((c) => {
+      let exacta = c.psi_exacta;
+      let limitada = false;
+      // Sag medido: corrige la cámara principal en proporción (sin pendiente inventada).
+      if (c.id === 'main' && sagMedidoH != null && Math.abs(sagMedidoH - sagObjetivoH) >= 0.05) {
+        const partida = presionActual ?? c.psi_exacta;
+        const corregida = partida * (sagMedidoH / sagObjetivoH);
+        detalleP.push(`Sag medido ${num(sagMedidoH)} % → objetivo ${num(sagObjetivoH)} %: ${num(partida)} psi × ${num(sagMedidoH)} / ${num(sagObjetivoH)} = ${num(corregida)} psi${presionActual == null ? ' (asume que mediste con la presión recomendada)' : ''}.`);
+        partes.push(`${presionActual != null ? `tus ${num(presionActual, 0)} psi` : 'sag medido'} ${num(sagMedidoH)} % → ${num(sagObjetivoH)} %`);
+        exacta = corregida;
+        if (exacta > c.banda_psi[1] || exacta < c.banda_psi[0]) {
+          limitada = true;
+          avisos.push(`Para llegar al ${num(sagObjetivoH)} % de sag, la Main Chamber saldría de la banda del sticker (${c.banda_psi[0]}-${c.banda_psi[1]} psi): se limita al borde. Revisa la medición del sag.`);
+          exacta = clamp(exacta, c.banda_psi[0], c.banda_psi[1]);
+        }
+      }
+      const psiC = redondear05(exacta);
+      detalleP.push(`${c.nombre}: punto medio ${num(c.base_psi)} psi, banda ${c.banda_psi[0]}-${c.banda_psi[1]} psi${feel ? `, ${ETIQUETA_FEEL(feel)} lo mueve a ${num(c.psi_exacta)} psi` : ''} → ${num(psiC)} psi.`);
+      return { ...c, psi: psiC, psi_exacta: exacta, limitada, bar: psiC * PSI_A_BAR };
+    });
+    const main = camaras.find((c) => c.id === 'main') ?? camaras[0];
+    psiTabla = main.base_psi;
+    if (feel) partes.unshift(`${ETIQUETA_FEEL(feel)}: hacia el borde ${feel > 0 ? 'alto' : 'bajo'} de la banda`);
+    partes.unshift(`Sticker, banda ${r0.banda_kg[0]}-${r0.banda_kg[1]} kg`);
+    presion = {
+      tipo: 'dos_camaras', camaras, banda_kg: r0.banda_kg, fuera_de_rango: r0.fuera_de_rango,
+      psi: main.psi, psi_exacta: main.psi_exacta, psi_tabla: psiTabla, bar: main.bar,
+      maximo_psi: main.banda_psi[1], supera_maximo: false,
+      provisoria: false, punto_de_partida: true, nota: pb.nota ?? null,
+      porque: partes.join(' · '), detalle: detalleP,
+    };
+  } else if (esAire) {
     const pb = horquilla.presion_base ?? {};
     const kSag = calH.psi_por_punto_sag ?? (typeof pb.psi_por_punto_sag === 'number' ? pb.psi_por_punto_sag : null);
     const kSagEstimado = calH.psi_por_punto_sag == null && pb.psi_por_punto_sag_verificado !== true;
@@ -645,8 +734,10 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
   const nombreSp = sp.nombre ?? 'tokens';
   const dTokens = rSaltos.horquilla?.tokens ?? 0;
   const psiAlt = rSaltos.horquilla?.psi_alternativa ?? 0;
-  let tokens;
-  if (dTokens > 0) {
+  let tokens = null;
+  if (!horquilla.spacers) {
+    // Sin spacers declarados (Öhlins con Ramp Up Chamber): no se recomiendan tokens.
+  } else if (dTokens > 0) {
     const inst = Number.isInteger(sp.instalados) ? sp.instalados : null;
     const objetivoTk = inst != null ? (Number.isInteger(sp.maximo) ? Math.min(inst + dTokens, sp.maximo) : inst + dTokens) : null;
     tokens = {
@@ -691,7 +782,7 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
 
   const rbH = reboteBase(horquilla, peso, presion?.psi ?? null, psiTabla);
   const ajH = (horquilla.ajustadores ?? []).map((aj) => (aj.tipo === 'ABO' ? resolverPosicion({ aj, delta: 0, fuente: '' }) : resolverAjustador({
-    aj, extremo: 'adelante', contribs, rules, calComp: calH, escalaRebote: escalaReboteD,
+    aj, extremo: 'adelante', contribs, rules, calComp: calH, escalaRebote: escalaReboteD, sinBaseFabrica: horquilla.sin_base_fabrica === true,
     baseTabla: rbH && ES_REBOTE[aj.tipo] && rbH.tipos.includes(aj.tipo === 'REBOTE_UNICO' && !rbH.tipos.includes('REBOTE_UNICO') ? 'LSR' : aj.tipo) ? rbH : null,
   })));
   // Todos los clicks se calculan con el resorte INSTALADO, no con el recomendado.
@@ -804,7 +895,7 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
     horquilla: {
       id: sel.horquilla,
       nombre: horquilla.nombre,
-      sag_objetivo: { min: sagObjH.min, max: sagObjH.max, ideal: sagObjetivoH, mm: (sagObjetivoH / 100) * horquilla.recorrido_mm },
+      sag_objetivo: { min: sagObjH.min, max: sagObjH.max, ideal: sagObjetivoH, mm: (sagObjetivoH / 100) * horquilla.recorrido_mm, segun_feel: !!spf },
       presion,
       tokens,
       ajustadores: ajH,

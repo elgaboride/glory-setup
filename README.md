@@ -99,6 +99,14 @@ Pendientes hoy: `efecto_por_click` de todos los ajustadores; bases reales de com
 
 En "Mi bici" se marca cómo está montada la bici hoy (Maestro, headset y dropout). La pestaña Setup calcula la geometría con esa posición y la compara con la recomendada: "Sin cambios" o una línea con lo que cambia. "Apliqué la recomendación" actualiza la posición actual. La bitácora guarda ambas.
 
+## Lote 4: Öhlins y pestañas
+
+- **Horquilla única:** Öhlins DH38 m.1 Air TTX18 (offset 50 mm de 46/50/54/58, A2C 608 mm por confirmar). Con una sola horquilla, "Mi bici" la muestra como etiqueta fija. El catálogo anterior (BoXXer C2, Fox 40, BoXXer D2) vive en `tests/fixtures/components-catalogo-anterior.json` solo para que los tests sigan cubriendo esas funciones del motor.
+- **Presión de dos cámaras:** `presion_base.tipo = "bandas_dos_camaras"` con las bandas del sticker (`[desde_kg, hasta_kg, [main], [ramp]]`). El punto medio de cada banda vale en su peso central y se interpola; el Suspension feel mueve la presión hacia el borde alto (Firm) o bajo (Soft) de la banda, sin salir de ella. Fuera de 50-120 kg se acota y avisa.
+- **Sag según feel:** `sag_por_feel` (Firm 20 %, neutro 25 %, Soft 30 %, del modelo). Con sag medido se corrige la Main Chamber en proporción; si saldría de la banda, se usa el borde y se avisa.
+- **Sin clicks base:** con `sin_base_fabrica: true` el punto de partida es la mitad exacta del rango (HSC de 3 → 1,5; en empate gana el click más firme) y los modifiers se suman a ese punto.
+- **Pestañas:** Setup (terreno → presión de horquilla → clicks de horquilla → amortiguador → balance → neumáticos → guardar), Bitácora, Técnica (geometría, flip chips actual → recomendado y "Ver el cálculo") y Mi bici (posición actual de los flip chips, suspensión montada y resumen de componentes editable).
+
 ## Geometría combinada
 
 La geometría mostrada combina, en orden: tabla de Giant según el Maestro, chip de dirección (reach ±5 mm), offset de la horquilla (trail y distancia entre ejes, respecto de 52 mm) y altura de la horquilla (A2C, respecto de `geometria.a2c_referencia_mm` = 601,9 mm de la Fox 40 de serie). El dropout es cualitativo. La tabla "Geometría resultante" muestra además la diferencia con la tabla de Giant en Mid.

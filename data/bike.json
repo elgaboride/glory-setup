@@ -8,9 +8,10 @@
   },
   "fijos": {
     "tubo_direccion_mm": 110,
-    "manubrio_mm": 800,
+    "manubrio_mm": 770,
     "potencia_mm": 50,
-    "bielas_mm": 165
+    "bielas_mm": 165,
+    "manubrio_nota": "OneUp carbono, rise 38 mm, cortado a 770 mm."
   },
   "masas": {
     "peso_bici_kg": 16.5,

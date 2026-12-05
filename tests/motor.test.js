@@ -14,7 +14,9 @@ import { calibrar } from '../js/engine/calibracion.js';
 
 const leer = (f) => JSON.parse(readFileSync(new URL(`../data/${f}`, import.meta.url), 'utf8'));
 const bike = leer('bike.json');
-const components = leer('components.json');
+// Catálogo anterior (BoXXer, Fox 40, BoXXer D2): ya no está en la app, pero sus
+// datos siguen ejercitando las funciones del motor (fórmula, tablas, diales).
+const components = JSON.parse(readFileSync(new URL('./fixtures/components-catalogo-anterior.json', import.meta.url), 'utf8'));
 const rules = leer('rules.json');
 const clon = (o) => structuredClone(o);
 

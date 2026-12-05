@@ -45,35 +45,87 @@ try {
   const lista = () => p.waitForSelector('#btn-guardar', { timeout: 10000 });
   const pie = () => p.textContent('#pie');
 
-  // Carga bajo el subdirectorio y versión visible
+  // Carga bajo el subdirectorio, simulando datos guardados de versiones anteriores
+  // (horquilla retirada e id antiguo del DHX2).
+  await p.addInitScript(() => {
+    if (sessionStorage.getItem('sembrado')) return;
+    sessionStorage.setItem('sembrado', '1');
+    localStorage.setItem('glory-setup:seleccion', JSON.stringify({ horquilla: 'boxxer_ultimate_c2', amortiguador: 'dhx2_factory' }));
+    localStorage.setItem('glory-setup:inputs', JSON.stringify({ peso_kg: 74, feel: 0, grip: 'Medium', tipo: 'Mixed', saltos: false }));
+  });
   await p.goto(URL_APP);
   await lista();
   const version1 = (await readFile(join(sitio, 'version.js'), 'utf8')).match(/GLORY_VERSION = '([^']+)'/)[1];
   assert.ok((await pie()).includes(`v${version1}`), 'la versión no está en el pie');
-  assert.equal(await p.textContent('#montado'), 'BoXXer Ultimate · DHX2 2024 475');
+  assert.equal(await p.textContent('#montado'), 'Öhlins DH38 m.1 · DHX2 2024 475');
 
-  // Flip chips: por defecto coincide con Mixed → "Sin cambios"
-  const cambios = () => p.$$eval('.chip .cambio', (els) => els.map((e) => e.textContent));
-  assert.ok((await cambios()).every((t) => t.startsWith('Sin cambios')));
-  assert.equal(await p.$('#btn-aplique'), null);
-  // Cambio la posición actual en "Mi bici"
+  // Pestañas: Setup, Bitácora, Técnica, Mi bici (sin Comparar)
+  assert.deepEqual(await p.$$eval('.tabs button', (b) => b.map((x) => x.lastChild.textContent.trim())), ['Setup', 'Bitácora', 'Técnica', 'Mi bici']);
+
+  // Setup: presión de las dos cámaras arriba, sin flip chips ni "Ver el cálculo", y en este orden
+  const presion = async () => (await p.textContent('#presion-activa')).replace(/\s+/g, ' ');
+  assert.match(await presion(), /Main Chamber 106 psi banda 100-115 psi Ramp Up Chamber 212 psi banda 205-220 psi Sag objetivo 25 %/);
+  const textoResultado = () => p.textContent('#resultado');
+  assert.doesNotMatch(await textoResultado(), /Flip chips|Ver el cálculo|Geometría/);
+  assert.equal(await p.$('#resultado .chip'), null);
+  const titulos = await p.$$eval('#resultado h2, #resultado .sobre, #resultado #btn-guardar', (els) => els.map((e) => e.textContent.trim()));
+  const pos = (t) => titulos.findIndex((x) => x.startsWith(t));
+  const orden = ['Presión de la horquilla', 'Horquilla', 'Amortiguador', 'Balance', 'Neumáticos', 'Guardar salida'].map(pos);
+  assert.ok(orden.every((x, i) => x >= 0 && (i === 0 || x > orden[i - 1])), `orden: ${titulos.join(' | ')}`);
+  // Clicks Öhlins: LSC, HSC y rebote, sin la palabra "Base"
+  const horquilla = await p.$$eval('#resultado .tarjeta', (ts) => ts.find((t) => t.querySelector('h2')?.textContent.startsWith('Horquilla')).textContent);
+  assert.match(horquilla, /LSC[\s\S]*HSC[\s\S]*Rebote/);
+  assert.doesNotMatch(horquilla, /\bBase\b/);
+  // Firm al máximo: borde alto de la banda y 20 % de sag
+  await p.click('[data-slider="feel"][data-valor="4"]');
+  assert.match(await presion(), /Main Chamber 115 psi.*Ramp Up Chamber 220 psi.*Sag objetivo 20 %/);
+  await p.click('[data-slider="feel"][data-valor="0"]');
+
+  // Mi bici: flip chips actuales arriba, horquilla como etiqueta fija, offset 50, ficha editable
   await p.click('[data-tab=bici]');
+  assert.equal(await p.$('.opcion[data-tipo=horquilla]'), null, 'con una sola horquilla no hay selector');
+  assert.match(await p.textContent('.etiqueta-fija'), /Öhlins DH38 m\.1/);
+  assert.deepEqual(await p.$$eval('[data-offset]', (b) => b.map((x) => x.textContent)), ['46 mm', '50 mm', '54 mm', '58 mm']);
+  assert.equal(await p.textContent('[data-offset].activo'), '50 mm');
+  assert.equal(await p.inputValue('#ficha-manillar'), 'OneUp carbono, rise 38 mm, ancho cortado a 770 mm');
+  assert.equal(await p.inputValue('#ficha-frenos'), 'Maven Ultimate B1, rotores HS2 de 220 mm');
+  assert.equal(await p.inputValue('#ficha-potencia'), '');
+  await p.fill('#ficha-potencia', '35 mm');
   await p.click('[data-chip=maestro][data-valor=Low]');
   await p.click('[data-chip=dropout][data-valor=Long]');
-  await p.click('[data-tab=setup]');
-  await lista();
+  assert.equal(await p.inputValue('#ficha-potencia'), '35 mm', 'la ficha persiste al redibujar');
+
+  // Técnica: geometría con offset 50 / A2C 608, flip chips actual → recomendado y el cálculo
+  await p.click('[data-tab=tecnica]');
+  const tecnica = (await p.textContent('#vista')).replace(/\s+/g, ' ');
+  assert.match(tecnica, /offset 50 mm · A2C 608 mm/);
+  assert.match(tecnica, /A2C por confirmar/);
+  assert.match(tecnica, /Ver el cálculo/);
+  const cambios = () => p.$$eval('.chip .cambio', (els) => els.map((e) => e.textContent));
   const c = await cambios();
   assert.match(c[0], /Low → Mid: reach \+3,7 mm · trail −2,7 mm/);
   assert.ok(c[1].startsWith('Sin cambios'));
   assert.match(c[2], /Long → Short/);
-  // Guardar en bitácora con actual y recomendado
+
+  // Guardar en la bitácora desde Setup: setup completo con las dos presiones
+  await p.click('[data-tab=setup]');
+  await lista();
   await p.click('#btn-guardar');
   await p.fill('input[name=pista]', 'Pista de prueba');
   await p.click('#form-bitacora button[type=submit]');
-  const reg = await p.evaluate(() => JSON.parse(localStorage.getItem('glory-setup:bitacora'))[0].setup);
-  assert.deepEqual(reg.chips_actuales, { maestro: 'Low', direccion: 'Mid', dropout: 'Long' });
-  assert.deepEqual(reg.chips, { maestro: 'Mid', direccion: 'Mid', dropout: 'Short' });
-  // "Apliqué la recomendación"
+  const reg = await p.evaluate(() => JSON.parse(localStorage.getItem('glory-setup:bitacora'))[0]);
+  assert.equal(reg.horquilla, 'ohlins_dh38_m1');
+  assert.equal(reg.amortiguador, 'dhx2_factory_2024');
+  assert.deepEqual(reg.setup.horquilla.presiones.map((x) => [x.nombre, x.psi]), [['Main Chamber', 106], ['Ramp Up Chamber', 212]]);
+  assert.deepEqual(reg.setup.chips_actuales, { maestro: 'Low', direccion: 'Mid', dropout: 'Long' });
+  assert.deepEqual(reg.setup.chips, { maestro: 'Mid', direccion: 'Mid', dropout: 'Short' });
+  assert.equal(reg.setup.amortiguador.resorte_lb, 475);
+  assert.equal(reg.setup.horquilla.clicks.length, 3);
+  await p.click('[data-tab=bitacora]');
+  assert.match((await p.textContent('#vista')).replace(/\s+/g, ' '), /Main 106 \/ Ramp Up 212 psi/);
+
+  // "Apliqué la recomendación" en Técnica actualiza la posición de Mi bici
+  await p.click('[data-tab=tecnica]');
   await p.click('#btn-aplique');
   assert.ok((await cambios()).every((t) => t.startsWith('Sin cambios')));
   assert.deepEqual(
@@ -81,44 +133,19 @@ try {
     { maestro: 'Mid', direccion: 'Mid', dropout: 'Short' },
   );
 
-  // Presión de la horquilla activa en grande, con su máximo
-  const presion = async () => (await p.textContent('#presion-activa')).replace(/\s+/g, ' ');
-  assert.match(await presion(), /BoXXer Ultimate.*123 ?psi.*Máximo de esta horquilla: 200 psi/);
-  // Resorte instalado: selector en pasos del amortiguador; los clicks siguen al instalado
+  // Resorte instalado y amortiguadores: el catálogo de shocks no cambia
   await p.click('[data-tab=bici]');
   assert.equal(await p.inputValue('#resorte-instalado'), '475');
   await p.selectOption('#resorte-instalado', '450');
-  assert.equal(await p.textContent('#montado'), 'BoXXer Ultimate · DHX2 2024 450');
-  // Cambio a la Fox 40: 4 ajustadores, el offset de 48 mm se mantiene y la presión baja
-  await p.click('.opcion[data-id=fox40_2027]');
-  await p.click('#si-cambiar');
-  assert.deepEqual(await p.$$eval('[data-offset]', (b) => b.map((x) => x.textContent)), ['44 mm', '48 mm', '52 mm', '56 mm']);
-  assert.equal(await p.textContent('[data-offset].activo'), '48 mm');
-  await p.click('[data-offset="52"]');
-  // Vivid: solo pasos de 50 lb
+  assert.equal(await p.textContent('#montado'), 'Öhlins DH38 m.1 · DHX2 2024 450');
   await p.click('.opcion[data-id=vivid_coil_ultimate_dh_2027]');
   await p.click('#si-cambiar');
-  const pasos = await p.$$eval('#resorte-instalado option', (o) => o.map((x) => Number(x.value)));
-  assert.deepEqual(pasos, [250, 300, 350, 400, 450, 500, 550, 600, 650]);
+  assert.deepEqual(await p.$$eval('#resorte-instalado option', (o) => o.map((x) => Number(x.value))), [250, 300, 350, 400, 450, 500, 550, 600, 650]);
+  await p.click('.opcion[data-id=dhx2_factory_2024]');
+  await p.click('#si-cambiar');
   await p.click('[data-tab=setup]');
   await lista();
-  assert.match(await presion(), /Fox 40 2027.*74 ?psi.*Máximo de esta horquilla: 120 psi/);
-  const textoSetup = await p.textContent('#resultado');
-  assert.match(textoSetup, /Datos de Vivid Coil sin verificar con el fabricante/);
-  assert.match(textoSetup, /ABO/);
-  assert.match(textoSetup, /dial 0/);
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, 'desborde horizontal');
-  // Vuelvo a lo montado hoy, simulando datos guardados con el id antiguo del DHX2
-  await p.evaluate(() => {
-    localStorage.setItem('glory-setup:seleccion', JSON.stringify({ horquilla: 'boxxer_ultimate_c2', amortiguador: 'dhx2_factory' }));
-    const b = JSON.parse(localStorage.getItem('glory-setup:bitacora'));
-    b[0].amortiguador = 'dhx2_factory';
-    localStorage.setItem('glory-setup:bitacora', JSON.stringify(b));
-  });
-  await p.reload();
-  await lista();
-  assert.equal(await p.textContent('#montado'), 'BoXXer Ultimate · DHX2 2024 450');
-  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem('glory-setup:bitacora'))[0].amortiguador), 'dhx2_factory_2024');
 
   // Sin conexión después de la primera carga
   await p.evaluate(() => navigator.serviceWorker.ready);
@@ -150,7 +177,7 @@ try {
   assert.ok((await pie()).includes('v99.0.0'));
 
   assert.deepEqual(errores, []);
-  console.log('e2e OK: subdirectorio, flip chips, selectores, offline y actualización del service worker');
+  console.log('e2e OK: pestañas, Öhlins, Técnica, Mi bici, bitácora, offline y actualización del service worker');
 } finally {
   await navegador.close();
   servidor.close();

@@ -326,3 +326,17 @@ h3 small { text-transform: none; letter-spacing: 0; font-weight: 500; display: b
 .opcion.bloqueada { opacity: .55; cursor: not-allowed; }
 .no-calza { color: var(--alerta) !important; font-weight: 800; }
 .lista > li.dato .cambio:only-child { margin: 0; }
+
+/* Lote 4 */
+.camaras { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+.camara { background: var(--control); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; }
+.camara span { color: var(--suave); font-size: .82rem; font-weight: 700; }
+.camara strong { font-size: 2.2rem; white-space: nowrap; line-height: 1.1; font-weight: 800; color: var(--acento); }
+.camara strong small { font-size: 1rem; color: var(--suave); }
+.camara em { font-style: normal; color: var(--suave); font-size: .85rem; }
+.etiqueta-fija { border: 2px solid var(--acento); border-radius: 14px; padding: 12px 14px; background: var(--control); }
+.etiqueta-fija b { display: block; font-size: 1.15rem; }
+.etiqueta-fija small { display: block; color: var(--suave); font-size: .82rem; }
+.etiqueta-fija + .campo { margin-top: 16px; }
+label small { font-weight: 500; color: var(--suave); }
+textarea.ficha { min-height: 54px; resize: vertical; line-height: 1.35; }
