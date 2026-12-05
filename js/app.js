@@ -34,7 +34,7 @@ const estado = {
   resortes: leer('resortes', {}), // resorte instalado por amortiguador
   chips: leer('chips', null), // posición ACTUAL de los flip chips
   bitacora: leer('bitacora', []),
-  filtros: { pista: '', horquilla: '', amortiguador: '' },
+  ficha: leer('ficha', {}), // resumen de componentes editable en "Mi bici"
 };
 let ultima = null; // última recomendación calculada
 
@@ -197,9 +197,9 @@ function vistaSetup() {
     <details class="tarjeta" ${i.sag_atras?.valor || i.sag_adelante?.valor ? 'open' : ''}>
       <summary>Sag medido <small>opcional</small></summary>
       ${campoSag('sag_atras', 'Sag atrás', 'En el amortiguador (mm de vástago) o en %. Mídelo con 1 vuelta de precarga.')}
-      ${campoSag('sag_adelante', 'Sag adelante', 'En la barra de la horquilla (mm) o en %.')}
+      ${campoSag('sag_adelante', 'Sag adelante', 'Con el o-ring de la barra (mm) o en %. Se guarda en la bitácora para afinar la presión.')}
       <div class="campo">
-        <label for="presion_horquilla_actual">Presión actual de la horquilla</label>
+        <label for="presion_horquilla_actual">Presión actual de la horquilla <small>(Main Chamber)</small></label>
         <div class="fila-sag"><input type="number" inputmode="decimal" id="presion_horquilla_actual" min="0" step="1" placeholder="–" value="${esc(i.presion_horquilla_actual)}"><span class="unidad-fija">psi</span></div>
         <p class="ayuda">La presión con la que mediste el sag de adelante.</p>
       </div>
@@ -279,64 +279,21 @@ function pintarResultado() {
     $$(`[data-slider="${id}"]`).forEach((b) => b.classList.toggle('activo', +b.dataset.valor === v));
   }
 
-  const g = r.geometria;
-  const m = g.medidas;
   const h = r.horquilla;
   const a = r.amortiguador;
-  const dOffset = m.delta_ejes_offset_mm;
-  const GEO = [
-    ['Ángulo de dirección', 'angulo_direccion', '°', 2], ['Ángulo de sillín', 'angulo_sillin', '°', 2],
-    ['Reach', 'reach_mm', ' mm', 1], ['Stack', 'stack_mm', ' mm', 1], ['Trail', 'trail_mm', ' mm', 1],
-    ['Distancia entre ejes', 'distancia_ejes_mm', ' mm', 1], ['Caída del pedalier', 'caida_pedalier_mm', ' mm', 1],
-  ];
-  const delta = (v, dec) => (Math.abs(v) < 0.5 / 10 ** dec ? '=' : `${v > 0 ? '+' : '−'}${f(Math.abs(v), dec)}`);
   const pr = h.presion;
 
   cont.innerHTML = `
-    ${pr ? `<section class="tarjeta destacada" id="presion-activa">
-      <span class="sobre">Horquilla activa · ${esc(h.nombre)}</span>
-      <div class="gran-presion">${pr.psi != null ? `<strong>${pr.psi}</strong><span>psi${pr.provisoria ? '*' : ''}</span>` : '<strong class="sin">–</strong><span>psi: falta la tabla</span>'}</div>
-      <p class="maximo">${pr.maximo_psi != null ? `Máximo de esta horquilla: <b>${pr.maximo_psi} psi</b>` : 'Máximo de esta horquilla: sin dato'}${pr.supera_maximo ? ' · el cálculo lo superaba y se limitó' : ''}${pr.provisoria && pr.psi != null ? ' · *dato sin verificar' : ''}</p>
-    </section>` : ''}
     ${r.compatible ? '' : '<section class="tarjeta error"><h2>No calza en la Glory</h2><p>El amortiguador activo no es 225×75 trunnion.</p></section>'}
-    <section class="tarjeta">
-      <h2>Flip chips <small>actual → recomendado</small></h2>
-      <ul class="lista">
-        ${filaChip('Maestro', g.maestro)}
-        ${filaChip('Headset (reach)', g.direccion)}
-        ${filaChip('Dropout', g.dropout)}
-      </ul>
-      ${g.hay_cambios ? '<button type="button" class="btn-sec ancho" id="btn-aplique">Apliqué la recomendación</button>' : ''}
-      <h3>Geometría resultante <small>Maestro ${esc(g.actuales.maestro)} · Headset ${esc(g.actuales.direccion)} · Dropout ${esc(g.actuales.dropout)} · offset ${f(m.offset_mm, 0)} mm · A2C ${f(m.a2c.a2c_mm)} mm</small></h3>
-      <table class="tabla-geo">
-        <thead><tr><th scope="col">Medida</th><th scope="col">Actual</th><th scope="col">vs Giant Mid</th></tr></thead>
-        <tbody>${GEO.map(([n, k, u, dec]) => `<tr><th scope="row">${n}</th><td>${f(m[k], dec)}${u}</td><td class="${Math.abs(g.delta_giant_mid[k]) < 0.5 / 10 ** dec ? 'igual' : ''}">${delta(g.delta_giant_mid[k], dec)}</td></tr>`).join('')}</tbody>
-      </table>
-      <p class="porque">Combina, en orden: tabla de Giant para Maestro ${esc(g.actuales.maestro)}, chip de dirección (${m.reach_offset_mm >= 0 ? '+' : '−'}${Math.abs(m.reach_offset_mm)} mm de reach), offset de ${f(m.offset_mm, 0)} mm (tabla: 52) y altura de la horquilla (${m.a2c.delta_mm >= 0 ? '+' : '−'}${f(Math.abs(m.a2c.delta_mm))} mm de A2C). El dropout ${esc(g.actuales.dropout)} es cualitativo. La columna derecha compara con la tabla de Giant en Mid.</p>
-    </section>
+    ${pr ? tarjetaPresion(h, pr) : ''}
 
     <section class="tarjeta">
-      <h2>Neumáticos</h2>
-      <div class="duo">
-        <div><span>Adelante</span><strong>${f(r.neumaticos.adelante.psi)}<small> psi</small></strong><em>${f(r.neumaticos.adelante.bar, 2)} bar</em></div>
-        <div><span>Atrás</span><strong>${f(r.neumaticos.atras.psi)}<small> psi</small></strong><em>${f(r.neumaticos.atras.bar, 2)} bar</em></div>
-      </div>
-      <p class="porque"><b>Adelante:</b> ${esc(r.neumaticos.adelante.porque)}</p>
-      <p class="porque"><b>Atrás:</b> ${esc(r.neumaticos.atras.porque)}</p>
-    </section>
-
-    <section class="tarjeta">
-      <h2>Horquilla <small>${esc(h.nombre)}</small></h2>
+      <h2>Horquilla <small>clicks desde 100 % cerrado</small></h2>
       ${sinFabricante(r, h.nombre)}
       ${sinVerificarHtml(r.sin_verificar.horquilla)}
       ${(datos.components.horquillas[h.id].avisos ?? []).map((x) => `<p class="discreto">⚠ ${esc(x)}</p>`).join('')}
-      <ul class="lista">
-        ${filaDato('Sag objetivo', `${f(h.sag_objetivo.ideal)} %`, `Rango ${h.sag_objetivo.min}-${h.sag_objetivo.max} % de ${datos.components.horquillas[h.id].recorrido_mm} mm: unos ${f(h.sag_objetivo.mm, 0)} mm en la barra.`)}
-        ${h.presion ? filaDato('Presión de partida', h.presion.psi != null ? `${h.presion.psi} psi${h.presion.provisoria ? '*' : ''}` : 'Falta dato', h.presion.porque, h.presion.psi != null ? `<em class="sub">${f(h.presion.bar, 1)} bar${h.presion.provisoria ? ' · *provisoria' : ''}</em>` : '') : ''}
-        ${filaDato(esc(mayuscula(datos.components.horquillas[h.id].spacers?.nombre ?? 'tokens')), esc(h.tokens.texto), h.tokens.porque)}
-      </ul>
-      <h3>Clicks desde 100 % cerrado</h3>
       <ul class="lista">${h.ajustadores.map(filaAjustador).join('')}</ul>
+      ${h.tokens ? `<ul class="lista">${filaDato(esc(mayuscula(datos.components.horquillas[h.id].spacers?.nombre ?? 'tokens')), esc(h.tokens.texto), h.tokens.porque)}</ul>` : ''}
     </section>
 
     <section class="tarjeta">
@@ -345,18 +302,18 @@ function pintarResultado() {
       ${sinVerificarHtml(r.sin_verificar.amortiguador)}
       ${a.es_coil ? `
       <div class="duo">
-        <div><span>Resorte instalado</span><strong>${a.resorte.instalado_lb}<small> lb</small></strong></div>
-        <div><span>Recomendado</span><strong>${a.resorte.recomendado_lb}<small> lb</small></strong><em>sag objetivo ${f(a.sag_objetivo.ideal)} %</em></div>
+        <div><span>Resorte instalado</span><strong>${a.resorte.instalado_lb}<small> lb/in</small></strong></div>
+        <div><span>Recomendado</span><strong>${a.resorte.recomendado_lb}<small> lb/in</small></strong><em>sag objetivo ${f(a.sag_objetivo.ideal)} %</em></div>
       </div>
       <p class="visually-hidden">${esc(a.resorte.linea)}</p>
-      <p class="discreto">Resorte ideal exacto: ${f(a.resorte.ideal_exacto_lb, 0)} lb${a.resorte.tabla_fabricante ? ` · ${esc(a.resorte.tabla_fabricante.texto)} (referencia cruzada)` : ''}. El instalado se cambia en "Mi bici".</p>` : ''}
+      <p class="discreto">Todo se calcula con el resorte instalado (se cambia en "Mi bici").${a.resorte.tabla_fabricante ? ` ${esc(a.resorte.tabla_fabricante.texto)} (referencia cruzada).` : ''}</p>` : ''}
       <ul class="lista">
-        ${filaDato(`Sag ${a.sag.medido ? 'medido' : 'predicho'}${a.es_coil ? ' con el resorte instalado' : ''}`, `${f(a.sag.pct_shock)} %`, `Son ${f(a.sag.shock_mm)} mm de shock y ${f(a.sag.rueda_mm, 0)} mm en la rueda. Objetivo ${a.sag_objetivo.min}-${a.sag_objetivo.max} % (${f(a.sag_objetivo.ideal)} % = ${f(a.sag_objetivo.mm, 0)} mm de shock).`)}
-        ${a.es_coil ? filaDato('Precarga', `${f(a.precarga.vueltas)} vuelta${a.precarga.vueltas === 1 ? '' : 's'}`, a.precarga.porque, `<em class="sub">límites: ${f(a.precarga.minimo)} a ${f(a.precarga.maximo)} vueltas</em>`) : ''}
+        ${filaDato(`Sag ${a.sag.medido ? 'medido' : 'predicho'}`, `${f(a.sag.pct_shock)} %`, `Son ${f(a.sag.shock_mm)} mm de shock. Objetivo ${a.sag_objetivo.min}-${a.sag_objetivo.max} %.`)}
+        ${a.es_coil ? filaDato('Precarga', `${f(a.precarga.vueltas)} vuelta${a.precarga.vueltas === 1 ? '' : 's'}`, a.precarga.porque) : ''}
         ${a.es_coil ? `<li class="dato"><p class="cambio ${a.resorte.veredicto === 'cambiar' ? 'alerta' : 'ok'}">${esc(a.resorte.porque)}</p></li>` : filaDato('Resorte', a.presion_base != null ? `${f(a.presion_base, 0)} psi` : 'Aire', a.resorte.porque)}
       </ul>
       <h3>Clicks desde 100 % cerrado</h3>
-      ${a.palanca || a.es_coil ? `<p class="discreto">${[a.palanca ? `${esc(a.palanca)}.` : '', a.es_coil ? `Clicks calculados con el resorte instalado de ${a.resorte_para_clicks_lb} lb.` : ''].filter(Boolean).join(' ')}</p>` : ''}
+      ${a.palanca ? `<p class="discreto">${esc(a.palanca)}.</p>` : ''}
       <ul class="lista">${a.ajustadores.map(filaAjustador).join('')}</ul>
     </section>
 
@@ -369,14 +326,102 @@ function pintarResultado() {
       <p class="porque ${r.balance.ok ? 'ok' : 'alerta'}">${esc(r.balance.porque)}</p>
     </section>
 
+    <section class="tarjeta">
+      <h2>Neumáticos</h2>
+      <div class="duo">
+        <div><span>Adelante</span><strong>${f(r.neumaticos.adelante.psi)}<small> psi</small></strong><em>${f(r.neumaticos.adelante.bar, 2)} bar</em></div>
+        <div><span>Atrás</span><strong>${f(r.neumaticos.atras.psi)}<small> psi</small></strong><em>${f(r.neumaticos.atras.bar, 2)} bar</em></div>
+      </div>
+      <p class="porque"><b>Adelante:</b> ${esc(r.neumaticos.adelante.porque)}</p>
+      <p class="porque"><b>Atrás:</b> ${esc(r.neumaticos.atras.porque)}</p>
+    </section>
+
     ${r.avisos.length ? `<section class="avisos">${r.avisos.map((x) => `<p class="discreto">⚠ ${esc(x)}</p>`).join('')}</section>` : ''}
+
+    <button type="button" class="btn-principal" id="btn-guardar">Guardar salida en la bitácora</button>`;
+}
+
+// Presión de la horquilla activa, arriba y en grande. Con dos cámaras (Öhlins)
+// muestra Main y Ramp Up con la banda del sticker y el sag objetivo.
+function tarjetaPresion(h, pr) {
+  const sag = `Sag objetivo <b>${f(h.sag_objetivo.ideal)} %</b> (${f(h.sag_objetivo.mm, 0)} mm)${h.sag_objetivo.segun_feel ? ' · según Suspension feel' : ''}`;
+  if (pr.tipo === 'dos_camaras') {
+    return `<section class="tarjeta destacada" id="presion-activa">
+      <span class="sobre">Presión de la horquilla · ${esc(h.nombre)}</span>
+      <div class="camaras">${pr.camaras.map((c) => `
+        <div class="camara">
+          <span>${esc(c.nombre)}</span>
+          <strong>${f(c.psi)}<small> psi</small></strong>
+          <em>banda ${c.banda_psi[0]}-${c.banda_psi[1]} psi</em>
+        </div>`).join('')}
+      </div>
+      <p class="maximo">${sag}</p>
+      <p class="porque">Punto de partida del sticker (banda ${pr.banda_kg[0]}-${pr.banda_kg[1]} kg). Mide el sag con el o-ring y ajusta la Main Chamber en psi.</p>
+    </section>`;
+  }
+  return `<section class="tarjeta destacada" id="presion-activa">
+      <span class="sobre">Presión de la horquilla · ${esc(h.nombre)}</span>
+      <div class="gran-presion">${pr.psi != null ? `<strong>${pr.psi}</strong><span>psi${pr.provisoria ? '*' : ''}</span>` : '<strong class="sin">–</strong><span>psi: falta la tabla</span>'}</div>
+      <p class="maximo">${pr.maximo_psi != null ? `Máximo de esta horquilla: <b>${pr.maximo_psi} psi</b>` : 'Máximo de esta horquilla: sin dato'}${pr.supera_maximo ? ' · el cálculo lo superaba y se limitó' : ''}${pr.provisoria && pr.psi != null ? ' · *dato sin verificar' : ''}</p>
+      <p class="maximo">${sag}</p>
+    </section>`;
+}
+
+// ---------- Técnica: geometría, flip chips y cálculo ----------
+
+function vistaTecnica() {
+  let r;
+  try {
+    r = calcular();
+  } catch (e) {
+    $('#vista').innerHTML = `<section class="tarjeta error"><h2>No se pudo calcular</h2><p>${esc(e.message)}</p></section>`;
+    return;
+  }
+  const g = r.geometria;
+  const m = g.medidas;
+  const hq = datos.components.horquillas[r.horquilla.id];
+  const GEO = [
+    ['Ángulo de dirección', 'angulo_direccion', '°', 2], ['Ángulo de sillín', 'angulo_sillin', '°', 2],
+    ['Reach', 'reach_mm', ' mm', 1], ['Stack', 'stack_mm', ' mm', 1], ['Trail', 'trail_mm', ' mm', 1],
+    ['Distancia entre ejes', 'distancia_ejes_mm', ' mm', 1], ['Caída del pedalier', 'caida_pedalier_mm', ' mm', 1],
+    ['Vaina', 'vaina_mm', ' mm', 1],
+  ];
+  const delta = (v, dec) => (v == null || Math.abs(v) < 0.5 / 10 ** dec ? '=' : `${v > 0 ? '+' : '−'}${f(Math.abs(v), dec)}`);
+  $('#vista').innerHTML = `
+    <section class="tarjeta">
+      <h2>Geometría resultante</h2>
+      <p class="discreto">Maestro ${esc(g.actuales.maestro)} · Headset ${esc(g.actuales.direccion)} · Dropout ${esc(g.actuales.dropout)} · offset ${f(m.offset_mm, 0)} mm · A2C ${f(m.a2c.a2c_mm)} mm</p>
+      ${hq.a2c_verificado === false ? `<p class="discreto">⚠ A2C por confirmar${hq.a2c_nota ? `: ${esc(hq.a2c_nota.replace(/:? ?A2C por confirmar\.?$/, ''))}` : ''}.</p>` : ''}
+      <table class="tabla-geo">
+        <thead><tr><th scope="col">Medida</th><th scope="col">Actual</th><th scope="col">vs Giant Mid</th></tr></thead>
+        <tbody>${GEO.map(([n, k, u, dec]) => `<tr><th scope="row">${n}</th><td>${f(m[k], dec)}${u}</td><td class="${g.delta_giant_mid[k] == null || Math.abs(g.delta_giant_mid[k]) < 0.5 / 10 ** dec ? 'igual' : ''}">${delta(g.delta_giant_mid[k] ?? (m[k] - datos.bike.geometria.maestro.Mid[k]), dec)}</td></tr>`).join('')}</tbody>
+      </table>
+      <p class="porque">Combina, en orden: tabla de Giant para Maestro ${esc(g.actuales.maestro)}, chip de dirección (${m.reach_offset_mm >= 0 ? '+' : '−'}${Math.abs(m.reach_offset_mm)} mm de reach), offset de ${f(m.offset_mm, 0)} mm (tabla: 52) y altura de la horquilla (${m.a2c.delta_mm >= 0 ? '+' : '−'}${f(Math.abs(m.a2c.delta_mm))} mm de A2C sobre 601,9). El dropout es cualitativo. La columna derecha compara con la tabla de Giant en Mid.</p>
+    </section>
+
+    <section class="tarjeta">
+      <h2>Flip chips <small>actual → recomendado</small></h2>
+      <ul class="lista">
+        ${filaChip('Maestro', g.maestro)}
+        ${filaChip('Headset (reach)', g.direccion)}
+        ${filaChip('Dropout', g.dropout)}
+      </ul>
+      <p class="ayuda">La posición actual se edita en "Mi bici". La recomendación sale de los datos de terreno de Setup.</p>
+      ${g.hay_cambios ? '<button type="button" class="btn-sec ancho" id="btn-aplique">Apliqué la recomendación</button>' : ''}
+    </section>
 
     <details class="tarjeta calculo">
       <summary>Ver el cálculo</summary>
       ${r.calculo.map((b) => `<h3>${esc(b.titulo)}</h3><ul>${b.lineas.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`).join('')}
-    </details>
+    </details>`;
+}
 
-    <button type="button" class="btn-principal" id="btn-guardar">Guardar salida en la bitácora</button>`;
+function eventosTecnica(e) {
+  if (e.type !== 'click' || e.target.id !== 'btn-aplique') return;
+  estado.chips = { ...ultima.geometria.recomendados };
+  persistir('chips', estado.chips);
+  toast('Posición actual de los flip chips actualizada.');
+  vistaTecnica();
 }
 
 function eventosSetup(e) {
@@ -397,11 +442,6 @@ function eventosSetup(e) {
       $$(`[data-unidad="${t.dataset.unidad}"]`).forEach((b) => b.classList.toggle('activo', b === t));
     } else if (t.id === 'btn-guardar') {
       return dialogoGuardar();
-    } else if (t.id === 'btn-aplique') {
-      estado.chips = { ...ultima.geometria.recomendados };
-      persistir('chips', estado.chips);
-      toast('Posición actual de los flip chips actualizada.');
-      return pintarResultado();
     } else return;
   } else {
     if (t.id === 'peso') i.peso_kg = t.value === '' ? '' : Number(t.value);
@@ -430,7 +470,8 @@ function instantanea(r) {
     horquilla: {
       sag_objetivo_pct: r.horquilla.sag_objetivo.ideal,
       presion_psi: r.horquilla.presion?.psi ?? null,
-      tokens: r.horquilla.tokens.texto,
+      presiones: (r.horquilla.presion?.camaras ?? []).map((c) => ({ id: c.id, nombre: c.nombre, psi: c.psi, banda_psi: c.banda_psi })),
+      tokens: r.horquilla.tokens?.texto ?? null,
       clicks: clicks(r.horquilla.ajustadores),
     },
     amortiguador: {
@@ -503,13 +544,19 @@ function chipTxt(s, k) {
   return act && act !== rec ? `${esc(act)} → ${esc(rec)}` : esc(rec);
 }
 
-function resumenSetup(s) {
+function presionesTxt(hq) {
+  if (hq?.presiones?.length) return `${hq.presiones.map((p) => `${esc(p.nombre.replace(' Chamber', ''))} ${f(p.psi)}`).join(' / ')} psi · `;
+  return hq?.presion_psi != null ? `${hq.presion_psi} psi · ` : '';
+}
+
+function resumenSetup(s, med) {
   const cl = (lista) => lista.map((c) => `${esc(c.etiqueta.replace(/ (adelante|atrás)$/, ''))} <b>${c.click}</b>`).join(' · ');
   return `
     <dl class="mini">
       <div><dt>Chips</dt><dd>${[['Maestro', 'maestro'], ['Headset', 'direccion'], ['Dropout', 'dropout']].map(([n, k]) => `${n} ${chipTxt(s, k)}`).join(' · ')}</dd></div>
       <div><dt>Neumáticos</dt><dd>${f(s.neumaticos.adelante_psi)} / ${f(s.neumaticos.atras_psi)} psi</dd></div>
-      <div><dt>Horquilla</dt><dd>${s.horquilla.presion_psi != null ? `${s.horquilla.presion_psi} psi · ` : ''}${cl(s.horquilla.clicks)}</dd></div>
+      <div><dt>Horquilla</dt><dd>${presionesTxt(s.horquilla)}${cl(s.horquilla.clicks)}</dd></div>
+      ${med?.sag_adelante_pct != null || med?.sag_atras_pct != null ? `<div><dt>Sag medido</dt><dd>${[med.sag_adelante_pct != null ? `adelante ${f(med.sag_adelante_pct)} %` : '', med.sag_atras_pct != null ? `atrás ${f(med.sag_atras_pct)} %` : ''].filter(Boolean).join(' · ')}${med.presion_horquilla_psi ? ` (con ${f(med.presion_horquilla_psi, 0)} psi)` : ''}</dd></div>` : ''}
       <div><dt>Amortiguador</dt><dd>${s.amortiguador.resorte_lb ? `${s.amortiguador.resorte_lb} lb · ` : ''}${cl(s.amortiguador.clicks)}</dd></div>
     </dl>`;
 }
@@ -533,7 +580,7 @@ function vistaBitacora() {
       <article class="tarjeta registro">
         <header><div><b>${esc(x.pista)}</b><small>${fechaCorta(x.fecha)} · ${esc(x.montado ?? `${nombreComp(x.horquilla)} · ${nombreComp(x.amortiguador)}`)}</small></div>${estrellas(x.nota)}</header>
         <p class="mods">${esc(etiquetaFeel(x.inputs?.feel ?? 0))} · Grip ${esc(x.inputs?.grip)} · ${esc(x.inputs?.tipo)} · Saltos ${x.inputs?.saltos ? 'sí' : 'no'} · ${f(x.inputs?.peso_kg)} kg</p>
-        ${x.setup ? resumenSetup(x.setup) : ''}
+        ${x.setup ? resumenSetup(x.setup, x.medidas) : ''}
         ${x.avisos?.length ? `<p class="etiquetas">${x.avisos.map((k) => `<span>${esc(fb[k]?.etiqueta ?? k)}</span>`).join('')}</p>` : ''}
         ${x.comentario ? `<p class="comentario">${esc(x.comentario)}</p>` : ''}
         <button type="button" class="btn-texto" data-borrar="${esc(x.id)}">Borrar</button>
@@ -543,7 +590,7 @@ function vistaBitacora() {
 function exportar() {
   const contenido = JSON.stringify({
     app: 'glory-setup', version: 1, exportado: new Date().toISOString(),
-    seleccion: seleccionValida(), offsets: estado.offsets, resortes: estado.resortes, chips: chipsActuales(), inputs: estado.inputs, bitacora: estado.bitacora,
+    seleccion: seleccionValida(), offsets: estado.offsets, resortes: estado.resortes, chips: chipsActuales(), ficha: estado.ficha, inputs: estado.inputs, bitacora: estado.bitacora,
   }, null, 2);
   const url = URL.createObjectURL(new Blob([contenido], { type: 'application/json' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: `glory-setup-${hoy()}.json` });
@@ -594,78 +641,15 @@ function eventosBitacora(e) {
   }
 }
 
-// ---------- Comparar ----------
-
-function vistaComparar() {
-  const fl = estado.filtros;
-  const pistas = [...new Set(estado.bitacora.map((x) => x.pista))].filter(Boolean).sort((a, b) => a.localeCompare(b));
-  const usados = (clave) => [...new Set(estado.bitacora.map((x) => x[clave]))].filter(Boolean);
-  if (fl.pista && !pistas.includes(fl.pista)) fl.pista = '';
-  const lista = estado.bitacora
-    .filter((x) => (!fl.pista || x.pista === fl.pista) && (!fl.horquilla || x.horquilla === fl.horquilla) && (!fl.amortiguador || x.amortiguador === fl.amortiguador))
-    .sort((a, b) => b.nota - a.nota || String(b.fecha).localeCompare(String(a.fecha)));
-  const opciones = (ids, actual, todas) => `<option value="">${todas}</option>${ids.map((id) => `<option value="${esc(id)}" ${id === actual ? 'selected' : ''}>${esc(nombreComp(id))}</option>`).join('')}`;
-
-  const filas = [];
-  const fila = (titulo, fn, clase = '') => filas.push(`<tr class="${clase}"><th scope="row">${titulo}</th>${lista.map((x) => `<td>${fn(x) ?? '–'}</td>`).join('')}</tr>`);
-  if (lista.length) {
-    const fb = datos.rules.calibracion.feedback;
-    const mejor = lista[0].nota;
-    fila('Nota', (x) => estrellas(x.nota));
-    if (!fl.pista) fila('Pista', (x) => esc(x.pista));
-    fila('Horquilla', (x) => esc(nombreComp(x.horquilla)));
-    fila('Amortiguador', (x) => esc(nombreComp(x.amortiguador)));
-    fila('Modifiers', (x) => `${esc(etiquetaFeel(x.inputs?.feel ?? 0))}<br>Grip ${esc(x.inputs?.grip)}<br>${esc(x.inputs?.tipo)}${x.inputs?.saltos ? '<br>Saltos' : ''}`);
-    fila('Maestro', (x) => chipTxt(x.setup, 'maestro'));
-    fila('Headset', (x) => chipTxt(x.setup, 'direccion'));
-    fila('Dropout', (x) => chipTxt(x.setup, 'dropout'));
-    fila('Neum. adelante', (x) => `${f(x.setup?.neumaticos.adelante_psi)} psi`);
-    fila('Neum. atrás', (x) => `${f(x.setup?.neumaticos.atras_psi)} psi`);
-    fila('Presión horquilla', (x) => (x.setup?.horquilla.presion_psi != null ? `${x.setup.horquilla.presion_psi} psi` : null));
-    fila('Tokens', (x) => esc(x.setup?.horquilla.tokens));
-    for (const lado of ['horquilla', 'amortiguador']) {
-      const etiquetas = [...new Set(lista.flatMap((x) => (x.setup?.[lado].clicks ?? []).map((c) => c.etiqueta)))];
-      for (const et of etiquetas) {
-        fila(esc(et), (x) => {
-          const c = x.setup?.[lado].clicks.find((k) => k.etiqueta === et);
-          return c ? `<b>${c.click}</b><small> /${c.total}</small>` : null;
-        }, 'click');
-      }
-    }
-    fila('Resorte instalado', (x) => (x.setup?.amortiguador.resorte_lb ? `${x.setup.amortiguador.resorte_lb} lb` : null));
-    fila('Resorte recomendado', (x) => (x.setup?.amortiguador.resorte_recomendado_lb ? `${x.setup.amortiguador.resorte_recomendado_lb} lb` : null));
-    fila('Offset', (x) => (x.setup?.offset_mm != null ? `${x.setup.offset_mm} mm` : null));
-    fila('Precarga', (x) => (x.setup?.amortiguador.precarga_vueltas != null ? `${x.setup.amortiguador.precarga_vueltas} v` : null));
-    fila('Avisos', (x) => (x.avisos?.length ? x.avisos.map((k) => esc(fb[k]?.etiqueta ?? k)).join('<br>') : null));
-    fila('Comentario', (x) => (x.comentario ? esc(x.comentario) : null), 'texto');
-    filas.unshift(`<tr><th scope="col">Salida</th>${lista.map((x) => `<th scope="col" class="${x.nota === mejor ? 'mejor' : ''}">${fechaCorta(x.fecha)}${fl.pista ? '' : `<small>${esc(x.pista)}</small>`}</th>`).join('')}</tr>`);
-  }
-
-  $('#vista').innerHTML = `
-    <section class="tarjeta">
-      <h2>Comparar setups</h2>
-      <div class="filtros">
-        <label>Pista<select id="f-pista"><option value="">Todas</option>${pistas.map((p) => `<option ${p === fl.pista ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>
-        <label>Horquilla<select id="f-horquilla">${opciones(usados('horquilla'), fl.horquilla, 'Todas')}</select></label>
-        <label>Amortiguador<select id="f-amortiguador">${opciones(usados('amortiguador'), fl.amortiguador, 'Todos')}</select></label>
-      </div>
-    </section>
-    ${lista.length
-    ? `<section class="tarjeta tabla-caja"><p class="discreto">${lista.length} salida${lista.length === 1 ? '' : 's'}, la mejor nota primero. Desliza hacia el lado para ver más.</p><div class="tabla-scroll"><table class="comparar">${filas.join('')}</table></div></section>`
-    : `<p class="vacio">${estado.bitacora.length ? 'Ninguna salida coincide con los filtros.' : 'Todavía no hay salidas para comparar.'}</p>`}`;
-}
-
-function eventosComparar(e) {
-  if (e.type !== 'change') return;
-  const m = { 'f-pista': 'pista', 'f-horquilla': 'horquilla', 'f-amortiguador': 'amortiguador' }[e.target.id];
-  if (!m) return;
-  estado.filtros[m] = e.target.value;
-  vistaComparar();
-}
-
 // ---------- Mi bici ----------
 
 function opcionesComponente(tipo, grupo, activo) {
+  const ids = Object.keys(grupo);
+  if (ids.length === 1) {
+    // Una sola opción: etiqueta fija, sin selector.
+    const c = grupo[ids[0]];
+    return `<div class="etiqueta-fija"><b>${esc(c.nombre)}</b><small>${esc(c.nombre_largo ?? '')}</small></div>`;
+  }
   return Object.entries(grupo).map(([id, c]) => {
     const sv = camposSinVerificar(c);
     const calza = tipo !== 'amortiguador' || esCompatible(datos.bike, c);
@@ -707,7 +691,7 @@ function vistaBici() {
       ${selectorChip('maestro', 'Maestro', (o) => o)}
       ${selectorChip('direccion', 'Headset (reach)', (o) => `${o} ${g.direccion[o].reach_mm > 0 ? '+' : g.direccion[o].reach_mm < 0 ? '−' : ''}${Math.abs(g.direccion[o].reach_mm)}`)}
       ${selectorChip('dropout', 'Dropout', (o) => o)}
-      <p class="ayuda">La geometría de la pestaña Setup se calcula con esta posición y se compara con la recomendada.</p>
+      <p class="ayuda">Es la posición actual de la bici. La pestaña Técnica calcula la geometría con ella y la compara con la recomendada.</p>
     </section>
     <section class="tarjeta">
       <h2>Horquilla</h2>
@@ -720,6 +704,7 @@ function vistaBici() {
         <p class="ayuda">${offsetsDisp.length === 1 ? `${esc(h.nombre)} solo viene con ${offsetsDisp[0]} mm.` : `De serie: ${h.offset_mm ?? '–'} mm.`}${h.offset_nota ? ` ${esc(h.offset_nota)}` : ''} Altura (A2C): ${f(h.a2c_mm)} mm.</p>
       </div>
       ${h.confianza === 'no_verificado' ? `<p class="discreto">⚠ Datos de ${esc(h.nombre)} sin verificar con el fabricante.</p>` : ''}
+      ${h.a2c_verificado === false ? '<p class="discreto">⚠ A2C por confirmar.</p>' : ''}
       <p class="discreto">Fuente: ${esc(h.fuente ?? 'sin dato')}.</p>
       ${sinVerificarHtml(camposSinVerificar(h))}
       ${(h.avisos ?? []).map((x) => `<p class="discreto">⚠ ${esc(x)}</p>`).join('')}
@@ -740,24 +725,43 @@ function vistaBici() {
       ${a.notas ? `<p class="discreto">${esc(a.notas)}</p>` : ''}
     </section>
     <section class="tarjeta">
-      <h2>${esc(b.nombre)} <small>${esc(b.talla)} · ${esc(b.ruedas.configuracion)} ${esc(b.ruedas.adelante)} / ${esc(b.ruedas.atras)}</small></h2>
-      <dl class="geo">
-        <div><dt>Tubo de dirección</dt><dd>${b.fijos.tubo_direccion_mm}<small> mm</small></dd></div>
-        <div><dt>Manubrio</dt><dd>${b.fijos.manubrio_mm}<small> mm</small></dd></div>
-        <div><dt>Potencia</dt><dd>${b.fijos.potencia_mm}<small> mm</small></dd></div>
-        <div><dt>Bielas</dt><dd>${b.fijos.bielas_mm}<small> mm</small></dd></div>
-        <div><dt>Recorrido trasero</dt><dd>${b.suspension_trasera.recorrido_mm}<small> mm</small></dd></div>
-        <div><dt>Carrera</dt><dd>${b.suspension_trasera.carrera_mm}<small> mm</small></dd></div>
-        <div><dt>Leverage</dt><dd>${f(cin.resumen.lr_inicio, 2)} → ${f(cin.resumen.lr_final, 2)}</dd></div>
-        <div><dt>Progresión</dt><dd>${f(cin.resumen.progresion_pct)}<small> %</small></dd></div>
-      </dl>
-      <p class="discreto">Setup base: Maestro ${esc(b.geometria.baseline.maestro)}, dirección ${esc(b.geometria.baseline.direccion)}, dropout ${esc(b.geometria.baseline.dropout)}. Neumáticos: carcasa ${esc(b.neumaticos.carcasa.toLowerCase())}.</p>
-      <p class="discreto">${esc(cin.forma)} Dato informativo, no se usa como regla: anti-squat ${cin.anti_squat.inicio_pct.join('-')} % al inicio y ${cin.anti_squat.sag_pct.join('-')} % en el sag (${esc(cin.anti_squat.fuente)}).</p>
+      <h2>Resumen de componentes <small>editable</small></h2>
+      ${FICHA.map(([k, titulo, ayuda]) => `
+      <div class="campo">
+        <label for="ficha-${k}">${titulo}</label>
+        <textarea id="ficha-${k}" class="ficha" data-ficha="${k}" rows="${fichaValor(k).length > 34 ? 2 : 1}" placeholder="${esc(ayuda ?? 'Por completar')}" autocomplete="off">${esc(fichaValor(k))}</textarea>
+      </div>`).join('')}
       <p class="discreto">⚠ Curva de leverage: ${esc(cin.fuente)}. Verificar.</p>
+      <p class="discreto">${esc(cin.forma)} Dato informativo, no se usa como regla: anti-squat ${cin.anti_squat.inicio_pct.join('-')} % al inicio y ${cin.anti_squat.sag_pct.join('-')} % en el sag (${esc(cin.anti_squat.fuente)}).</p>
     </section>`;
 }
 
+// Resumen de componentes: texto libre, precargado con lo que hay montado hoy.
+const FICHA = [
+  ['bici', 'Bici', null, 'Giant Glory Advanced (carbono), talla M/L, mullet (29" delante / 27.5" atrás), 200 mm Maestro'],
+  ['horquilla', 'Horquilla', null, 'Öhlins DH38 m.1 Air TTX18, 200 mm, offset 50 mm'],
+  ['shock', 'Shock', null, 'Fox DHX2 Factory 2024, 225x75 trunnion, resorte instalado 475 lb/in'],
+  ['frenos', 'Frenos', null, 'Maven Ultimate B1, rotores HS2 de 220 mm'],
+  ['transmision', 'Transmisión', null, 'SRAM X01 DH, 7 velocidades'],
+  ['manillar', 'Manillar', null, 'OneUp carbono, rise 38 mm, ancho cortado a 770 mm'],
+  ['potencia', 'Potencia (stem)', 'Largo, marca'],
+  ['neumaticos', 'Neumáticos', 'Modelo / ancho / carcasa'],
+  ['masa_delantera', 'Masa delantera', null],
+  ['masa_trasera', 'Masa trasera', null],
+  ['ruedas', 'Ruedas / llantas', null],
+  ['asiento', 'Asiento y tija', null],
+  ['pedales', 'Pedales', null],
+  ['grips', 'Grips', null],
+  ['otros', 'Cuñas / otros', null],
+];
+const fichaValor = (k) => estado.ficha?.[k] ?? FICHA.find((x) => x[0] === k)?.[3] ?? '';
+
 function eventosBici(e) {
+  if ((e.type === 'input' || e.type === 'change') && e.target.dataset.ficha) {
+    estado.ficha = { ...estado.ficha, [e.target.dataset.ficha]: e.target.value };
+    persistir('ficha', estado.ficha);
+    return;
+  }
   if (e.type === 'change' && e.target.id === 'resorte-instalado') {
     estado.resortes[seleccionValida().amortiguador] = Number(e.target.value);
     persistir('resortes', estado.resortes);
@@ -822,7 +826,7 @@ function eventosBici(e) {
 const VISTAS = {
   setup: [vistaSetup, eventosSetup],
   bitacora: [vistaBitacora, eventosBitacora],
-  comparar: [vistaComparar, eventosComparar],
+  tecnica: [vistaTecnica, eventosTecnica],
   bici: [vistaBici, eventosBici],
 };
 
