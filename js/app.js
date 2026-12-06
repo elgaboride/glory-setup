@@ -352,11 +352,12 @@ function tarjetaPresion(h, pr) {
         <div class="camara">
           <span>${esc(c.nombre)}</span>
           <strong>${f(c.psi)}<small> psi</small></strong>
-          <em>banda ${c.banda_psi[0]}-${c.banda_psi[1]} psi</em>
+          <em>banda base ${c.banda_psi[0]}-${c.banda_psi[1]} psi</em>
+          ${c.fuera_banda ? '<em class="fuera">fuera de la banda base del sticker</em>' : ''}
         </div>`).join('')}
       </div>
       <p class="maximo">${sag}</p>
-      <p class="porque">Punto de partida del sticker (banda ${pr.banda_kg[0]}-${pr.banda_kg[1]} kg). Mide el sag con el o-ring y ajusta la Main Chamber en psi.</p>
+      <p class="porque">Presiones calculadas para ese sag; la banda del sticker (${pr.banda_kg[0]}-${pr.banda_kg[1]} kg) es solo referencia. Punto de partida: mide el sag con el o-ring y ajusta la Main Chamber en psi.</p>
     </section>`;
   }
   return `<section class="tarjeta destacada" id="presion-activa">

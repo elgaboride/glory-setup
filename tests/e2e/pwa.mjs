@@ -64,7 +64,7 @@ try {
 
   // Setup: presión de las dos cámaras arriba, sin flip chips ni "Ver el cálculo", y en este orden
   const presion = async () => (await p.textContent('#presion-activa')).replace(/\s+/g, ' ');
-  assert.match(await presion(), /Main Chamber 106 psi banda 100-115 psi Ramp Up Chamber 212 psi banda 205-220 psi Sag objetivo 25 %/);
+  assert.match(await presion(), /Main Chamber 91,5 psi banda base 100-115 psi fuera de la banda base del sticker Ramp Up Chamber 183 psi banda base 205-220 psi fuera de la banda base del sticker Sag objetivo 29 %/);
   const textoResultado = () => p.textContent('#resultado');
   assert.doesNotMatch(await textoResultado(), /Flip chips|Ver el cálculo|Geometría/);
   assert.equal(await p.$('#resultado .chip'), null);
@@ -76,9 +76,10 @@ try {
   const horquilla = await p.$$eval('#resultado .tarjeta', (ts) => ts.find((t) => t.querySelector('h2')?.textContent.startsWith('Horquilla')).textContent);
   assert.match(horquilla, /LSC[\s\S]*HSC[\s\S]*Rebote/);
   assert.doesNotMatch(horquilla, /\bBase\b/);
-  // Firm al máximo: borde alto de la banda y 20 % de sag
+  // Firm al máximo: 25 % de sag = presiones del sticker, dentro de la banda
   await p.click('[data-slider="feel"][data-valor="4"]');
-  assert.match(await presion(), /Main Chamber 115 psi.*Ramp Up Chamber 220 psi.*Sag objetivo 20 %/);
+  assert.match(await presion(), /Main Chamber 106 psi banda base 100-115 psi Ramp Up Chamber 212 psi.*Sag objetivo 25 %/);
+  assert.doesNotMatch(await presion(), /fuera de la banda/);
   await p.click('[data-slider="feel"][data-valor="0"]');
 
   // Mi bici: flip chips actuales arriba, horquilla como etiqueta fija, offset 50, ficha editable
@@ -116,13 +117,13 @@ try {
   const reg = await p.evaluate(() => JSON.parse(localStorage.getItem('glory-setup:bitacora'))[0]);
   assert.equal(reg.horquilla, 'ohlins_dh38_m1');
   assert.equal(reg.amortiguador, 'dhx2_factory_2024');
-  assert.deepEqual(reg.setup.horquilla.presiones.map((x) => [x.nombre, x.psi]), [['Main Chamber', 106], ['Ramp Up Chamber', 212]]);
+  assert.deepEqual(reg.setup.horquilla.presiones.map((x) => [x.nombre, x.psi]), [['Main Chamber', 91.5], ['Ramp Up Chamber', 183]]);
   assert.deepEqual(reg.setup.chips_actuales, { maestro: 'Low', direccion: 'Mid', dropout: 'Long' });
   assert.deepEqual(reg.setup.chips, { maestro: 'Mid', direccion: 'Mid', dropout: 'Short' });
   assert.equal(reg.setup.amortiguador.resorte_lb, 475);
   assert.equal(reg.setup.horquilla.clicks.length, 3);
   await p.click('[data-tab=bitacora]');
-  assert.match((await p.textContent('#vista')).replace(/\s+/g, ' '), /Main 106 \/ Ramp Up 212 psi/);
+  assert.match((await p.textContent('#vista')).replace(/\s+/g, ' '), /Main 91,5 \/ Ramp Up 183 psi/);
 
   // "Apliqué la recomendación" en Técnica actualiza la posición de Mi bici
   await p.click('[data-tab=tecnica]');

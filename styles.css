@@ -340,3 +340,4 @@ h3 small { text-transform: none; letter-spacing: 0; font-weight: 500; display: b
 .etiqueta-fija + .campo { margin-top: 16px; }
 label small { font-weight: 500; color: var(--suave); }
 textarea.ficha { min-height: 54px; resize: vertical; line-height: 1.35; }
+.camara em.fuera { color: var(--alerta); font-weight: 700; }

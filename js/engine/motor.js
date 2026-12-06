@@ -616,45 +616,54 @@ export function recomendar({ bike, components, rules, seleccion, inputs, calibra
   let psiTabla = null; // presión de tabla/fórmula sin modifiers (referencia del rebote)
   const pbH = horquilla.presion_base ?? {};
   if (esAire && pbH.tipo === 'bandas_dos_camaras') {
+    // Presión para lograr el sag objetivo (no un punto forzado de la banda).
+    // Modelo (sin verificar): las presiones del sticker dan sag_referencia_pct
+    // (25 %) y la presión necesaria varía como sag_ref / sag objetivo, igual en
+    // ambas cámaras. La banda del sticker queda solo como referencia.
     const pb = pbH;
-    const r0 = presionBandas(pb, peso, feel, fMax);
-    const partes = [];
+    const r0 = presionBandas(pb, peso, 0, fMax);
+    const sRef = pb.sag_referencia_pct ?? 25;
+    const mult = calH.presion_mult ?? 1;
+    const kSag = calH.psi_por_punto_sag ?? null; // pendiente aprendida de la bitácora
+    const partes = [`Para ${num(sagObjetivoH)} % de sag`];
     const detalleP = [];
     const redondear05 = (v) => Math.round(v * 2) / 2;
     if (r0.fuera_de_rango) {
-      avisos.push(`El sticker de ${horquilla.nombre} cubre ${r0.rango_kg[0]}-${r0.rango_kg[1]} kg: con ${num(peso)} kg se usa ${num(r0.peso_usado_kg)} kg.`);
+      avisos.push(`El sticker de ${horquilla.nombre} cubre ${r0.rango_kg[0]}-${r0.rango_kg[1]} kg: con ${num(peso)} kg se usa ${num(r0.peso_usado_kg)} kg como referencia.`);
       partes.push(`peso acotado a ${num(r0.peso_usado_kg)} kg`);
     }
-    detalleP.push(`Sticker (${pb.fuente ?? 'fabricante'}): banda ${r0.banda_kg[0]}-${r0.banda_kg[1]} kg. Punto medio de cada banda en su peso central, interpolado para ${num(r0.peso_usado_kg)} kg.`);
+    detalleP.push(`Sticker (${pb.fuente ?? 'fabricante'}): banda ${r0.banda_kg[0]}-${r0.banda_kg[1]} kg; punto medio de cada banda en su peso central, interpolado para ${num(r0.peso_usado_kg)} kg. Se toma como la presión que da ${num(sRef)} % de sag (modelo, sin verificar).`);
+    if (mult !== 1) detalleP.push(`Calibración de bitácora: ×${num(mult, 2)}.`);
     const camaras = r0.camaras.map((c) => {
-      let exacta = c.psi_exacta;
-      let limitada = false;
-      // Sag medido: corrige la cámara principal en proporción (sin pendiente inventada).
+      const ref = c.base_psi * mult;
+      let exacta;
+      if (c.id === 'main' && kSag != null) {
+        exacta = ref - kSag * (sagObjetivoH - sRef);
+        detalleP.push(`${c.nombre}: ${num(ref)} − ${num(kSag, 2)} psi por punto × (${num(sagObjetivoH)} − ${num(sRef)}) = ${num(exacta)} psi (pendiente aprendida de tu bitácora).`);
+      } else {
+        exacta = (ref * sRef) / sagObjetivoH;
+        detalleP.push(`${c.nombre}: ${num(ref)} psi × ${num(sRef)} / ${num(sagObjetivoH)} = ${num(exacta)} psi.`);
+      }
+      // Sag medido: corrige la cámara principal en proporción.
       if (c.id === 'main' && sagMedidoH != null && Math.abs(sagMedidoH - sagObjetivoH) >= 0.05) {
-        const partida = presionActual ?? c.psi_exacta;
+        const partida = presionActual ?? exacta;
         const corregida = partida * (sagMedidoH / sagObjetivoH);
         detalleP.push(`Sag medido ${num(sagMedidoH)} % → objetivo ${num(sagObjetivoH)} %: ${num(partida)} psi × ${num(sagMedidoH)} / ${num(sagObjetivoH)} = ${num(corregida)} psi${presionActual == null ? ' (asume que mediste con la presión recomendada)' : ''}.`);
-        partes.push(`${presionActual != null ? `tus ${num(presionActual, 0)} psi` : 'sag medido'} ${num(sagMedidoH)} % → ${num(sagObjetivoH)} %`);
+        partes.push(`${presionActual != null ? `tus ${num(presionActual, 0)} psi` : 'sag medido'} dieron ${num(sagMedidoH)} %`);
         exacta = corregida;
-        if (exacta > c.banda_psi[1] || exacta < c.banda_psi[0]) {
-          limitada = true;
-          avisos.push(`Para llegar al ${num(sagObjetivoH)} % de sag, la Main Chamber saldría de la banda del sticker (${c.banda_psi[0]}-${c.banda_psi[1]} psi): se limita al borde. Revisa la medición del sag.`);
-          exacta = clamp(exacta, c.banda_psi[0], c.banda_psi[1]);
-        }
       }
       const psiC = redondear05(exacta);
-      detalleP.push(`${c.nombre}: punto medio ${num(c.base_psi)} psi, banda ${c.banda_psi[0]}-${c.banda_psi[1]} psi${feel ? `, ${ETIQUETA_FEEL(feel)} lo mueve a ${num(c.psi_exacta)} psi` : ''} → ${num(psiC)} psi.`);
-      return { ...c, psi: psiC, psi_exacta: exacta, limitada, bar: psiC * PSI_A_BAR };
+      const fueraBanda = psiC < c.banda_psi[0] || psiC > c.banda_psi[1];
+      return { ...c, psi: psiC, psi_exacta: exacta, fuera_banda: fueraBanda, bar: psiC * PSI_A_BAR };
     });
     const main = camaras.find((c) => c.id === 'main') ?? camaras[0];
     psiTabla = main.base_psi;
-    if (feel) partes.unshift(`${ETIQUETA_FEEL(feel)}: hacia el borde ${feel > 0 ? 'alto' : 'bajo'} de la banda`);
-    partes.unshift(`Sticker, banda ${r0.banda_kg[0]}-${r0.banda_kg[1]} kg`);
+    if (camaras.some((c) => c.fuera_banda)) partes.push('fuera de la banda base del sticker');
     presion = {
       tipo: 'dos_camaras', camaras, banda_kg: r0.banda_kg, fuera_de_rango: r0.fuera_de_rango,
       psi: main.psi, psi_exacta: main.psi_exacta, psi_tabla: psiTabla, bar: main.bar,
-      maximo_psi: main.banda_psi[1], supera_maximo: false,
-      provisoria: false, punto_de_partida: true, nota: pb.nota ?? null,
+      maximo_psi: null, supera_maximo: false, sag_referencia_pct: sRef,
+      provisoria: true, punto_de_partida: true, nota: pb.nota ?? null,
       porque: partes.join(' · '), detalle: detalleP,
     };
   } else if (esAire) {
