@@ -42,75 +42,97 @@ test('Öhlins: datos de la ficha', () => {
   assert.equal(OH.confianza, 'oficial');
 });
 
-test('presión Öhlins: 74 kg → Main 106 y Ramp Up 212; 55 → 77,5 / 197,5; 115 → 167,5 / 242,5', () => {
-  assert.deepEqual(camaras(rec({ peso_kg: 74 })), { main: 106, ramp: 212 });
-  assert.deepEqual(camaras(rec({ peso_kg: 55 })), { main: 77.5, ramp: 197.5 });
-  assert.deepEqual(camaras(rec({ peso_kg: 115 })), { main: 167.5, ramp: 242.5 });
+// El sticker se toma como la presión que da 25 % de sag (Firm al máximo); para
+// otro sag la presión varía como 25 / sag. Sin feel, BASE usa feel 0 (29 %).
+const FIRM = { feel: 4 };
+
+test('presión Öhlins con Firm (25 % de sag, referencia del sticker): 74 kg → 106 / 212; 55 → 77,5 / 197,5; 115 → 167,5 / 242,5', () => {
+  assert.deepEqual(camaras(rec({ peso_kg: 74, ...FIRM })), { main: 106, ramp: 212 });
+  assert.deepEqual(camaras(rec({ peso_kg: 55, ...FIRM })), { main: 77.5, ramp: 197.5 });
+  assert.deepEqual(camaras(rec({ peso_kg: 115, ...FIRM })), { main: 167.5, ramp: 242.5 });
   const r = rec({ peso_kg: 74 }).horquilla.presion;
   assert.deepEqual(r.banda_kg, [70, 80]);
   assert.deepEqual(r.camaras.map((c) => c.banda_psi), [[100, 115], [205, 220]]);
   assert.deepEqual(r.camaras.map((c) => c.nombre), ['Main Chamber', 'Ramp Up Chamber']);
-  // Main sigue 1,5 psi/kg − 5 dentro del sticker
+  // Main del sticker sigue 1,5 psi/kg − 5
   for (const kg of [55, 62, 74, 88, 101, 115]) cerca(presionBandas(OH.presion_base, kg).camaras[0].base_psi, 1.5 * kg - 5, 1e-9, `${kg} kg`);
   // en el límite de dos bandas se usa la más pesada
   assert.deepEqual(rec({ peso_kg: 70 }).horquilla.presion.banda_kg, [70, 80]);
+  assert.equal(OH.presion_base.sag_referencia_pct, 25);
+  assert.equal(OH.presion_base.modelo_presion_por_sag_verificado, false);
 });
 
-test('presión Öhlins: fuera de 50-120 kg se acota y avisa', () => {
+test('presión Öhlins: fuera de 50-120 kg la referencia se acota y avisa', () => {
   for (const [kg, usado] of [[40, 50], [130, 120]]) {
     const r = rec({ peso_kg: kg });
     assert.ok(r.avisos.some((a) => a.includes('50-120 kg') && a.includes(`${usado} kg`)), r.avisos.join(' | '));
-    for (const c of r.horquilla.presion.camaras) assert.ok(c.psi >= c.banda_psi[0] && c.psi <= c.banda_psi[1]);
   }
   assert.deepEqual(camaras(rec({ peso_kg: 130 })), camaras(rec({ peso_kg: 120 })));
   assert.ok(!rec({ peso_kg: 74 }).avisos.some((a) => a.includes('50-120 kg')));
 });
 
-test('presión crece con el peso y el feel la mueve dentro de la banda', () => {
-  let previa = { main: 0, ramp: 0 };
-  for (let kg = 50; kg <= 120; kg += 2.5) {
-    const c = camaras(rec({ peso_kg: kg }));
-    assert.ok(c.main >= previa.main && c.ramp >= previa.ramp, `${kg} kg`);
-    previa = c;
-  }
-  // Firm extremo → borde alto de la banda; Soft extremo → borde bajo
-  assert.deepEqual(camaras(rec({ feel: 4 })), { main: 115, ramp: 220 });
-  assert.deepEqual(camaras(rec({ feel: -4 })), { main: 100, ramp: 205 });
-  const f2 = camaras(rec({ feel: 2 }));
-  assert.ok(f2.main > 106 && f2.main < 115);
+test('presión para lograr el sag: crece con el peso, baja hacia Soft y puede salir de la banda con aviso', () => {
   for (let feel = -4; feel <= 4; feel++) {
-    for (const kg of [52, 74, 99, 118]) {
-      for (const c of rec({ feel, peso_kg: kg }).horquilla.presion.camaras) {
-        assert.ok(c.psi >= c.banda_psi[0] && c.psi <= c.banda_psi[1], `feel ${feel}, ${kg} kg, ${c.nombre}`);
-      }
+    let previa = { main: 0, ramp: 0 };
+    for (let kg = 50; kg <= 120; kg += 2.5) {
+      const c = camaras(rec({ peso_kg: kg, feel }));
+      assert.ok(c.main >= previa.main && c.ramp >= previa.ramp, `feel ${feel}, ${kg} kg`);
+      previa = c;
     }
   }
+  for (let feel = -4; feel < 4; feel++) {
+    const a = camaras(rec({ peso_kg: 85, feel }));
+    const b = camaras(rec({ peso_kg: 85, feel: feel + 1 }));
+    assert.ok(a.main < b.main && a.ramp < b.ramp, `feel ${feel} vs ${feel + 1}`);
+  }
+  // corrección tras la prueba real: a 85 kg, Firm al máximo queda bajo 126 / 226 y Soft aún más bajo
+  const firme = camaras(rec({ peso_kg: 85, feel: 4 }));
+  const blando = camaras(rec({ peso_kg: 85, feel: -4 }));
+  assert.ok(firme.main < 126 && firme.ramp < 226, JSON.stringify(firme));
+  assert.ok(blando.main < firme.main && blando.ramp < firme.ramp);
+  assert.deepEqual(firme, { main: 122.5, ramp: 222.5 });
+  assert.deepEqual(blando, { main: 93, ramp: 168.5 });
+  // fuera de la banda se permite y se marca, sin bloquear
+  const neutro = rec({ peso_kg: 74 });
+  assert.deepEqual(camaras(neutro), { main: 91.5, ramp: 183 });
+  assert.ok(neutro.horquilla.presion.camaras.every((c) => c.fuera_banda));
+  assert.match(neutro.horquilla.presion.porque, /fuera de la banda base del sticker/);
+  assert.ok(rec({ peso_kg: 74, ...FIRM }).horquilla.presion.camaras.every((c) => !c.fuera_banda));
+  assert.equal(neutro.horquilla.presion.provisoria, true);
 });
 
-test('sag objetivo de la horquilla según Suspension feel: Firm 20 %, neutro 25 %, Soft 30 %', () => {
+test('sag objetivo según Suspension feel: 25 % en Firm a 33 % en Soft, nunca fuera de ese rango', () => {
   const sag = (feel) => rec({ feel }).horquilla.sag_objetivo;
-  assert.equal(sag(4).ideal, 20);
-  assert.equal(sag(0).ideal, 25);
-  assert.equal(sag(-4).ideal, 30);
-  assert.equal(sag(2).ideal, 22.5);
-  assert.equal(sag(-1).ideal, 26.25);
-  assert.equal(sag(0).mm, 50);
+  assert.equal(sag(4).ideal, 25);
+  assert.equal(sag(0).ideal, 29);
+  assert.equal(sag(-4).ideal, 33);
+  assert.equal(sag(2).ideal, 27);
+  assert.equal(sag(-1).ideal, 30);
+  cerca(sag(0).mm, 58, 1e-9);
   assert.equal(sag(0).segun_feel, true);
+  for (let feel = -4; feel <= 4; feel++) assert.ok(sag(feel).ideal >= 25 && sag(feel).ideal <= 33);
   assert.ok(rec().sin_verificar.horquilla.includes('sag según feel'));
 });
 
-test('sag medido: corrige la Main Chamber y, si sale de la banda, usa el límite y avisa', () => {
-  // 27 % medido con 106 psi y objetivo 25 % → 106 × 27/25 = 114,5 (dentro de 100-115)
-  assert.equal(camaras(rec({ sag_adelante: { valor: 27, unidad: '%' }, presion_horquilla_actual: 106 })).main, 114.5);
-  // 30 % → 127 psi: fuera de la banda → 115 y aviso
-  const r = rec({ sag_adelante: { valor: 30, unidad: '%' }, presion_horquilla_actual: 106 });
-  assert.equal(camaras(r).main, 115);
-  assert.ok(r.avisos.some((a) => a.includes('banda del sticker')));
-  // la Ramp Up no cambia con el sag
-  assert.equal(camaras(r).ramp, 212);
+test('sag medido: corrige la Main Chamber en proporción, sin bloquear fuera de la banda', () => {
+  // feel 0 → objetivo 29 %; 27 % medido con 106 psi → 106 × 27/29 = 98,7
+  assert.equal(camaras(rec({ sag_adelante: { valor: 27, unidad: '%' }, presion_horquilla_actual: 106 })).main, 98.5);
+  // 33 % medido → 120,6 psi: sobre la banda (100-115), se permite y se marca
+  const r = rec({ sag_adelante: { valor: 33, unidad: '%' }, presion_horquilla_actual: 106 });
+  const main = r.horquilla.presion.camaras[0];
+  assert.equal(main.psi, 120.5);
+  assert.equal(main.fuera_banda, true);
+  // la Ramp Up sigue el modelo
+  assert.equal(camaras(r).ramp, 183);
   // la bitácora recibe el sag medido
-  assert.equal(r.medidas_usuario.sag_adelante_pct, 30);
+  assert.equal(r.medidas_usuario.sag_adelante_pct, 33);
   assert.equal(r.medidas_usuario.presion_horquilla_psi, 106);
+});
+
+test('la bitácora afina el modelo: la pendiente aprendida reemplaza a la proporción en la Main', () => {
+  const cal = { componentes: { ohlins_dh38_m1: { efecto_mult: {}, bias: {}, presion_mult: 1, psi_por_punto_sag: 3 } } };
+  // 106 − 3 × (29 − 25) = 94
+  assert.equal(camaras(rec({}, { calibracion: cal })).main, 94);
 });
 
 test('clicks Öhlins: punto neutro a mitad del rango, sin "base" y siempre dentro de 0…3 / 0…16 / 0…16', () => {
@@ -215,5 +237,5 @@ test('bitácora: guarda el setup completo, con las dos presiones de la horquilla
   assert.match(app, /medidas: \{ \.\.\.r\.medidas_usuario \}/);
   const r = rec();
   const presiones = r.horquilla.presion.camaras.map((c) => ({ id: c.id, nombre: c.nombre, psi: c.psi, banda_psi: c.banda_psi }));
-  assert.deepEqual(presiones.map((p) => p.psi), [106, 212]);
+  assert.deepEqual(presiones.map((p) => p.psi), [91.5, 183]);
 });

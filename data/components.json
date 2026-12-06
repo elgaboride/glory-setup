@@ -20,17 +20,17 @@
       "sin_base_fabrica": true,
       "nota_base": "Öhlins no publica clicks base: el punto de partida es la mitad del rango y el modelo suma los ajustes.",
       "sag_objetivo": {
-        "min": 20,
-        "max": 30,
-        "ideal": 25,
+        "min": 25,
+        "max": 33,
+        "ideal": 29,
         "verificado": false
       },
       "sag_por_feel": {
-        "firm": 20,
-        "neutro": 25,
-        "soft": 30,
+        "firm": 25,
+        "neutro": 29,
+        "soft": 33,
         "verificado": false,
-        "nota": "Depende de Suspension feel (el usuario prefiere la horquilla firme). Valores del modelo, no del fabricante."
+        "nota": "El usuario solo elige el Suspension feel; la app calcula el sag (25 % Firm a 33 % Soft, corregido tras una prueba real a 85 kg). Valores del modelo, no del fabricante."
       },
       "ajustadores": [
         {
@@ -90,7 +90,9 @@
         "verificado": true,
         "fuente": "Sticker de la horquilla (peso del rider con equipo)",
         "nota": "Pressures are only base setting: es un punto de partida; mide el sag con el o-ring y ajusta.",
-        "desplazamiento_por_feel_verificado": false
+        "sag_referencia_pct": 25,
+        "sag_referencia_nota": "Modelo: se asume que las presiones del sticker dan 25 % de sag; la presión para otro sag varía como 25 / sag en ambas cámaras.",
+        "modelo_presion_por_sag_verificado": false
       },
       "notas": "Rangos de clicks de la ficha. Sin clicks base de fábrica. TODO: efecto_por_click (se usa uno genérico de cartucho, provisorio) y confirmar el A2C."
     }
